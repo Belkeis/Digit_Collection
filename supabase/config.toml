@@ -1,0 +1,33 @@
+# Minimal Supabase CLI config. Run `supabase link --project-ref <ref>` to bind it to your project.
+project_id = "number-adventure"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[storage]
+enabled = true
+file_size_limit = "12MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+# Children never sign up. Only administrators you create by hand can log in.
+enable_signup = false
+minimum_password_length = 12
+
+# Public, anonymous submission endpoint: it has no JWT check by design and does its own
+# validation + rate limiting (see supabase/functions/submit-sample).
+[functions.submit-sample]
+verify_jwt = false
+
+# Admin-only deletion: requires a valid admin JWT.
+[functions.admin-delete]
+verify_jwt = true

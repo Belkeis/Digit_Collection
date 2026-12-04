@@ -1,0 +1,10 @@
+{
+  "description": "An Arabic number-learning game for children with playful drawing challenges, character rewards, and parent tools to review and manage collected digits.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
