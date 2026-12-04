@@ -71,7 +71,7 @@ function ParentInfo() {
         <span>أهلاً بك!</span>
       </div>
       <form className="parent-form simple-form" onSubmit={submit}>
-        <label className="full nickname-field"><span>اكتب لقبك هنا</span><input required name="nickname" maxLength={16} placeholder="مثال: سارة" autoFocus /></label>
+        <label className="full nickname-field"><span>اكتب لقبك هنا</span><input required name="nickname" maxLength={16} placeholder="اسمك" autoFocus /></label>
         <label key={consentShake} className={`consent full${consentShake > 0 && !consent ? " consent-error" : ""}`}>
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           <i><Check /></i><span><b>أوافق على حفظ الرسومات</b></span>
