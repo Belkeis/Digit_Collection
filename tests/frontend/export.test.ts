@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { describe, expect, it } from "vitest";
 import type { AdminSample } from "../../src/services/adminService";
-import { buildCsv, buildZipResponse, csvCell, fetchApprovedSamples } from "../../src/services/datasetExport";
+import { buildCsv, buildZipResponse, csvCell, fetchApprovedSamples, fetchExportSamples } from "../../src/services/datasetExport";
 
 const mk = (i: number, over: Partial<AdminSample> = {}): AdminSample => ({
   id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, digit: i % 10, challenge: "normal", method: "digital",
@@ -15,7 +15,7 @@ describe("CSV", () => {
   it("has the required columns and one row per sample, and leaks no reviewer notes", () => {
     const csv = buildCsv([mk(1), paper(2)], { zip: false });
     const [head, ...rows] = csv.trim().split("\n");
-    expect(head).toBe("sample_id,digit_label,challenge_type,collection_method,writer_id,selected_character,dominant_hand,writing_hand,created_at,image_width,image_height,cropped_image_path,original_image_path");
+    expect(head).toBe("sample_id,digit_label,challenge_type,collection_method,writer_id,selected_character,dominant_hand,writing_hand,created_at,review_status,image_width,image_height,cropped_image_path,original_image_path");
     expect(rows).toHaveLength(2);
     expect(rows[1]).toContain("paper,");
     expect(rows[1]).toContain("paper/2/2-o.jpg");
@@ -30,7 +30,7 @@ describe("CSV", () => {
   it("zip layout lists in-archive filenames and only mentions originals when included", () => {
     const withOrig = buildCsv([paper(3)], { zip: true, includeOriginals: true });
     expect(withOrig.split("\n")[0].endsWith("image_file,original_file")).toBe(true);
-    expect(withOrig).toContain("3/00000000-0000-4000-8000-000000000003.jpg,originals/3/");
+    expect(withOrig).toContain("pictures/3/00000000-0000-4000-8000-000000000003.jpg,pictures/3/00000000-0000-4000-8000-000000000003_original.jpg");
     expect(buildCsv([paper(3)], { zip: true }).split("\n")[0].endsWith("image_file")).toBe(true);
   });
 });
@@ -50,6 +50,16 @@ describe("approved-only paging", () => {
   });
 });
 
+describe("export scope", () => {
+  it("'all' does not force a status, so pending and rejected samples are exported too", async () => {
+    const all = Array.from({ length: 130 }, (_, i) => mk(i, { status: i % 3 === 0 ? "pending" : "approved" }));
+    const seen: any[] = [];
+    const out = await fetchExportSamples({}, async (f) => { seen.push(f); const s = (f.page! - 1) * f.pageSize!; return { items: all.slice(s, s + f.pageSize!), total: all.length }; }, "all");
+    expect(out).toHaveLength(130);
+    expect(seen.every((f) => f.status === undefined)).toBe(true);
+  });
+});
+
 describe("ZIP", () => {
   const bytes = (s: string) => new TextEncoder().encode(s);
   const deps = (fail = false) => ({
@@ -58,20 +68,20 @@ describe("ZIP", () => {
   });
   const unzip = async (r: Response) => unzipSync(new Uint8Array(await r.arrayBuffer()));
 
-  it("contains dataset/<digit>/<id>.<ext> for cropped images and metadata.csv", async () => {
+  it("puts paper samples in pictures/<digit>/ and on-screen drawings in handwritten/<digit>/", async () => {
     const files = await unzip(buildZipResponse([mk(1), mk(12), paper(23)], deps(), { includeOriginals: false }));
     expect(Object.keys(files).sort()).toEqual([
-      "dataset/1/00000000-0000-4000-8000-000000000001.png",
-      "dataset/2/00000000-0000-4000-8000-000000000012.png",
-      "dataset/3/00000000-0000-4000-8000-000000000023.jpg",
+      "dataset/handwritten/1/00000000-0000-4000-8000-000000000001.png",
+      "dataset/handwritten/2/00000000-0000-4000-8000-000000000012.png",
       "dataset/metadata.csv",
+      "dataset/pictures/3/00000000-0000-4000-8000-000000000023.jpg",
     ]);
-    expect(strFromU8(files["dataset/1/00000000-0000-4000-8000-000000000001.png"])).toBe("IMG:https://signed.test/digital/1/1.png");
+    expect(strFromU8(files["dataset/handwritten/1/00000000-0000-4000-8000-000000000001.png"])).toBe("IMG:https://signed.test/digital/1/1.png");
     expect(strFromU8(files["dataset/metadata.csv"])).toContain("00000000-0000-4000-8000-000000000023");
   });
-  it("adds originals under originals/ only when explicitly requested", async () => {
+  it("adds the original photo next to its crop only when requested", async () => {
     const files = await unzip(buildZipResponse([paper(5), mk(6)], deps(), { includeOriginals: true }));
-    expect(Object.keys(files).filter((k) => k.includes("originals/"))).toEqual(["dataset/originals/5/00000000-0000-4000-8000-000000000005.jpg"]);
+    expect(Object.keys(files).filter((k) => k.includes("_original"))).toEqual(["dataset/pictures/5/00000000-0000-4000-8000-000000000005_original.jpg"]);
   });
   it("batches signed-url requests (50 per call)", async () => {
     let calls = 0;
@@ -79,7 +89,16 @@ describe("ZIP", () => {
     await unzip(buildZipResponse(Array.from({ length: 120 }, (_, i) => mk(i)), d, { includeOriginals: false }));
     expect(calls).toBe(3);
   });
-  it("fails loudly when an image cannot be downloaded instead of producing a silent partial dataset", async () => {
-    await expect(unzip(buildZipResponse([mk(1)], deps(true), { includeOriginals: false }))).rejects.toThrow();
+  it("never aborts the archive: failed downloads are retried, reported and listed in _missing.txt", async () => {
+    const report = { added: 0, failed: [] as string[] };
+    const files = await unzip(buildZipResponse([mk(1)], deps(true), { includeOriginals: false, report }));
+    expect(Object.keys(files).sort()).toEqual(["dataset/_missing.txt", "dataset/metadata.csv"]);
+    expect(report.failed).toHaveLength(1);
+    expect(report.added).toBe(0);
+  });
+  it("keeps the good images when only one image fails", async () => {
+    const d = { ...deps(), fetchImage: async (url: string) => (url.endsWith("/2.png") ? new Response("x", { status: 500 }) : new Response("IMG")) };
+    const files = await unzip(buildZipResponse([mk(1), mk(2), mk(3)], d, { includeOriginals: false }));
+    expect(Object.keys(files).filter((k) => k.endsWith(".png"))).toHaveLength(2);
   });
 });

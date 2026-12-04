@@ -56,8 +56,10 @@ function ParentInfo() {
   const navigate = useNavigate();
   const { setChild } = useGame();
   const [consent, setConsent] = useState(false);
+  const [consentShake, setConsentShake] = useState(0); // > 0 once the child tried to continue without agreeing
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!consent) { setConsentShake((n) => n + 1); return; }
     const form = new FormData(event.currentTarget);
     setChild({ nickname: String(form.get("nickname")), consent });
     navigate("/collect");
@@ -70,11 +72,12 @@ function ParentInfo() {
       </div>
       <form className="parent-form simple-form" onSubmit={submit}>
         <label className="full nickname-field"><span>اكتب لقبك هنا</span><input required name="nickname" maxLength={16} placeholder="مثال: سارة" autoFocus /></label>
-        <label className="consent full">
+        <label key={consentShake} className={`consent full${consentShake > 0 && !consent ? " consent-error" : ""}`}>
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           <i><Check /></i><span><b>أوافق على حفظ الرسومات</b></span>
         </label>
-        <button className="primary-button full big-action" disabled={!consent}>التالي <ArrowLeft /></button>
+        {consentShake > 0 && !consent && <p className="consent-hint" role="alert">⚠️ ضع علامة ✓ على الموافقة أولاً لنبدأ</p>}
+        <button className="primary-button full big-action">التالي <ArrowLeft /></button>
       </form>
     </Shell>
   );
@@ -146,6 +149,7 @@ function Collect() {
   const attempts = useRef(new Map<string, string>());
   const savedSizes = useRef(new Set<string>());
   const currentLevel = levelFlow[level];
+  const soundButton = <button className="sound-toggle" aria-label={soundOn ? "إيقاف الصوت" : "تشغيل الصوت"} onClick={() => { setSoundOn(!soundOn); setSoundState(!soundOn); }}>{soundOn ? "🔊" : "🔇"}</button>;
 
   useEffect(() => { setSaveError(""); }, [method, bonusPhoto, level, digit]);
 
@@ -248,8 +252,8 @@ function Collect() {
   };
 
   return (
-    <Shell wide>
-      <button className="sound-toggle" aria-label={soundOn ? "إيقاف الصوت" : "تشغيل الصوت"} onClick={() => { setSoundOn(!soundOn); setSoundState(!soundOn); }}>{soundOn ? "🔊" : "🔇"}</button>
+    <Shell wide compact>
+      {levelComplete && soundButton}
       {showIntro && (
         <div className="level-popup-backdrop" role="dialog" aria-modal="true" aria-label={currentLevel.intro.title}>
           <div className="level-popup" dir="rtl">
@@ -266,9 +270,9 @@ function Collect() {
         {levelFlow.map((item, index) => <div key={item.name} className={`level-step ${index < level ? "done" : ""} ${index === level ? "active" : ""}`}><span>{index < level ? <Check /> : index + 1}</span><b>{item.short}</b></div>)}
         <i className="level-line"><span style={{ width: `${(level / 3) * 100}%` }} /></i>
       </div>
-      <div className="game-score"><span>★</span><div><small>نقاطك</small><strong>{score}</strong></div></div>
       {levelComplete ? (
         <div className="level-complete">
+          <div className="game-score"><span>★</span><div><small>نقاطك</small><strong>{score}</strong></div></div>
           {!bonusPhoto ? <>
             <div className="level-medal">★</div>
             <span className="round-label">اكتمل {currentLevel.name}</span>
@@ -294,9 +298,13 @@ function Collect() {
         </div>
       ) : <>
       <div className="collection-header">
-        <div><span className="round-label">{currentLevel.name}</span><h1>{currentLevel.title}</h1><p>{currentLevel.instruction}</p></div>
+        <div className="header-text">
+          <span className="round-label">{currentLevel.name}</span><h1>{currentLevel.title}</h1><p>{currentLevel.instruction}</p>
+          <div className="game-score"><span>★</span><div><small>نقاطك</small><strong>{score}</strong></div></div>
+        </div>
         <div className="target-digit" aria-label={`الرقم ${digit}`}>{digit}</div>
         <Character kind={animal} className="collection-character" />
+        {soundButton}
       </div>
       {saved ? (
         <div className="saved-panel">

@@ -10,7 +10,8 @@ import {
   type AdminSample, type AdminStatistics, type SampleFilters,
 } from "../services/adminService";
 import {
-  buildCsv, buildZipResponse, fetchApprovedSamples, saveBlob, saveZipResponse,
+  buildCsv, buildZipResponse, fetchExportSamples, saveBlob, saveZipResponse,
+  type ExportScope, type ZipReport,
 } from "../services/datasetExport";
 import type { DbChallenge, DbMethod } from "../services/mappers";
 import { isSupabaseConfigured } from "../lib/supabase";
@@ -82,7 +83,8 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
   const [thumbs, setThumbs] = useState<Map<string, string>>(new Map());
 
   const [selected, setSelected] = useState<AdminSample | null>(null);
-  const [includeOriginals, setIncludeOriginals] = useState(false);
+  const [includeOriginals, setIncludeOriginals] = useState(true);
+  const [exportScope, setExportScope] = useState<ExportScope>("all");
   const [exporting, setExporting] = useState<"" | "csv" | "zip">("");
   const [exportMessage, setExportMessage] = useState("");
   const [view, setView] = useState<"overview" | "samples" | "reports">("overview");
@@ -117,8 +119,8 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
   const exportCsv = async () => {
     setExporting("csv"); setExportMessage("");
     try {
-      const rows = await fetchApprovedSamples(exportFilters, fetchPage);
-      if (rows.length === 0) { setExportMessage("لا توجد عينات مقبولة مطابقة للتصفية."); return; }
+      const rows = await fetchExportSamples(exportFilters, fetchPage, exportScope);
+      if (rows.length === 0) { setExportMessage("لا توجد عينات مطابقة للتصفية."); return; }
       saveBlob(new Blob([buildCsv(rows, { zip: false })], { type: "text/csv;charset=utf-8" }), "number-adventure-approved.csv");
     } catch (e) { setExportMessage(errText(e, "تعذّر التصدير.")); }
     finally { setExporting(""); }
@@ -127,10 +129,14 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
   const exportZip = async () => {
     setExporting("zip"); setExportMessage("");
     try {
-      const rows = await fetchApprovedSamples(exportFilters, fetchPage);
-      if (rows.length === 0) { setExportMessage("لا توجد عينات مقبولة مطابقة للتصفية."); return; }
-      const response = buildZipResponse(rows, { signUrls: getSignedUrls, fetchImage: (url) => fetch(url) }, { includeOriginals });
-      await saveZipResponse(response, "number-adventure-dataset.zip", rows.length);
+      const rows = await fetchExportSamples(exportFilters, fetchPage, exportScope);
+      if (rows.length === 0) { setExportMessage("لا توجد عينات مطابقة للتصفية."); return; }
+      const report: ZipReport = { added: 0, failed: [] };
+      const response = buildZipResponse(rows, { signUrls: getSignedUrls, fetchImage: (url) => fetch(url) }, { includeOriginals, report });
+      await saveZipResponse(response, "number-adventure-dataset.zip", rows.length * (includeOriginals ? 2 : 1));
+      setExportMessage(report.failed.length === 0
+        ? `تم تصدير ${nf.format(report.added)} صورة داخل مجلدي pictures و handwritten.`
+        : `تم تصدير ${nf.format(report.added)} صورة، وتعذّر تنزيل ${nf.format(report.failed.length)} (مذكورة في الملف _missing.txt داخل الـ ZIP). أعد التصدير لتجربتها مجدداً.`);
     } catch (e) {
       if ((e as Error).name === "AbortError") return; // user cancelled the save dialog
       setExportMessage((e as Error).message === "LARGE_EXPORT_NEEDS_CHROMIUM"
@@ -206,10 +212,11 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
               <button className="primary-button compact" onClick={exportCsv} disabled={!!exporting}><Download /> {exporting === "csv" ? "جارٍ التصدير…" : "تصدير CSV"}</button>
               <button className="primary-button compact" onClick={exportZip} disabled={!!exporting}><Download /> {exporting === "zip" ? "جارٍ إنشاء ZIP…" : "تصدير ZIP"}</button>
               <button className="primary-button compact" onClick={askApproveAll} disabled={bulkBusy || !!bulk}><Check /> قبول الكل</button>
+              <select aria-label="نطاق التصدير" value={exportScope} onChange={(e) => setExportScope(e.target.value as ExportScope)}><option value="all">تصدير كل العينات</option><option value="approved">المقبولة فقط</option></select>
               <label className="export-originals"><input type="checkbox" checked={includeOriginals} onChange={(e) => setIncludeOriginals(e.target.checked)} /> تضمين الصور الأصلية</label>
             </div>
           </div>
-          <p className="export-note">يُصدَّر المقبول فقط، مع تطبيق تصفية الرقم والتحدي والطريقة.</p>
+          <p className="export-note">{exportScope === "all" ? "تُصدَّر كل العينات" : "تُصدَّر العينات المقبولة فقط"} مع تطبيق تصفية الرقم والتحدي والطريقة. يُنظَّم الـ ZIP هكذا: pictures/الرقم/… للصور الورقية و handwritten/الرقم/… للرسم على الشاشة.</p>
           {bulk && <div className="submit-error" role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <span>سيتم قبول {nf.format(bulk.count)} عينة قيد المراجعة (حسب التصفية الحالية). متأكد؟</span>
             <button className="primary-button compact" disabled={bulkBusy} onClick={confirmApproveAll}>{bulkBusy ? "جارٍ القبول…" : "نعم، اقبل الكل"}</button>

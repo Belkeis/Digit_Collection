@@ -6,10 +6,10 @@ export function Logo() {
   return <Link to="/" className="logo" aria-label="الصفحة الرئيسية"><span>١٢٣</span> مغامرة الأرقام</Link>;
 }
 
-export function Shell({ children, title, step, wide = false, back = true }: { children: ReactNode; title?: string; step?: number; wide?: boolean; back?: boolean }) {
+export function Shell({ children, title, step, wide = false, back = true, compact = false }: { children: ReactNode; title?: string; step?: number; wide?: boolean; back?: boolean; compact?: boolean }) {
   const navigate = useNavigate();
   return (
-    <main className="app-shell" dir="rtl">
+    <main className={compact ? "app-shell compact" : "app-shell"} dir="rtl">
       <header className="topbar">
         <Logo />
         <div className="top-actions">
