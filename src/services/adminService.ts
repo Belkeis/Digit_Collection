@@ -166,8 +166,25 @@ export async function updateSampleReview(sampleId: string, status: ReviewStatus,
 
 export async function deleteSamples(sampleIds: string[], reason: string): Promise<number> {
   const { data, error } = await getSupabase().functions.invoke("admin-delete", { body: { sample_ids: sampleIds, reason } });
-  if (error || !data?.ok) throw new AdminError("failed", "تعذّر حذف العينة.");
+  if (error) {
+    // Say WHY it failed instead of a generic message.
+    let detail = "";
+    try { const ctx = (error as { context?: Response }).context; if (ctx && typeof ctx.json === "function") detail = (await ctx.json())?.error?.message ?? ""; } catch { /* ignore */ }
+    const status = (error as { context?: Response }).context?.status;
+    if (status === 404) throw new AdminError("failed", "دالة الحذف admin-delete غير منشورة على Supabase. نفّذ: supabase functions deploy admin-delete");
+    if (status === 401 || status === 403) throw new AdminError("not_admin", "انتهت الجلسة أو الحساب ليس مشرفاً. سجّل الخروج ثم ادخل من جديد.");
+    if (!status) throw new AdminError("failed", "تعذّر الوصول إلى دالة الحذف (غير منشورة، أو أن عنوان موقعك غير مسموح في ALLOWED_ORIGINS).");
+    throw new AdminError("failed", `تعذّر حذف العينة${detail ? `: ${detail}` : ` (HTTP ${status})`}.`);
+  }
+  if (!data?.ok) throw new AdminError("failed", `تعذّر حذف العينة${data?.error?.message ? `: ${data.error.message}` : "."}`);
   return data.deleted as number;
+}
+
+/** Downloads a private image with the admin's own session (no signed URL / CORS involved). */
+export async function downloadSampleImage(type: ImageKind, path: string): Promise<Blob> {
+  const { data, error } = await getSupabase().storage.from(BUCKETS[type]).download(path);
+  if (error || !data) throw new AdminError("failed", error?.message || "تعذّر تنزيل الصورة.");
+  return data;
 }
 
 /** How many PENDING samples match the filters (status filter is ignored: only pending can be bulk-approved). */

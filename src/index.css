@@ -361,3 +361,19 @@
   .app-shell.compact .saved-panel { margin: 20px auto; }
   .app-shell.compact .level-complete { margin-top: 8px; }
 }
+
+/* ===== Admin: quick actions on each image + zoom ===== */
+.sample-grid .thumb-button { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.card-actions { display: flex; gap: 6px; padding: 8px 10px 0; }
+.sample-grid .card-actions button { flex: 1; margin: 0; padding: 7px 4px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.card-actions .ok { color: #1f8f5f; border-color: #bfe8d3; } .card-actions .no { color: #b07a10; border-color: #f1dcaa; } .card-actions .del { color: #b0365f; border-color: #f2c3d2; }
+.card-actions button:disabled { opacity: .4; cursor: default; }
+.card-confirm { margin: 8px 10px 0; padding: 8px; border-radius: 12px; background: #fff0f3; border: 1.5px solid #ffb3c4; text-align: center; font-size: 13px; font-weight: 700; color: #b0365f; }
+.card-confirm div { display: flex; gap: 6px; margin-top: 6px; }
+.sample-grid .card-confirm button { flex: 1; margin: 0; padding: 7px 4px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.sample-grid .card-confirm .danger-fill { background: #d6204a; border-color: #d6204a; color: #fff; }
+.review-images img.zoomable { cursor: zoom-in; }
+.review-images figcaption a { margin-inline-start: 8px; font-size: 13px; }
+.lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(20, 14, 35, .86); cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; border-radius: 14px; }
+.lightbox .close-login { position: fixed; top: 16px; inset-inline-end: 16px; }

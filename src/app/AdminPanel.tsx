@@ -6,11 +6,11 @@ import { Logo } from "../components/Shell";
 import { challengeLabels, statusLabels } from "../data/labels";
 import {
   AdminError, adminLogin, approveAllPending, countPendingSamples, adminLogout, deleteSamples, getAdminSession, getAdminStatistics, getHandwritingSamples,
-  getSampleImageUrl, getSignedUrls, updateSampleReview,
+  downloadSampleImage, getSampleImageUrl, getSignedUrls, updateSampleReview,
   type AdminSample, type AdminStatistics, type SampleFilters,
 } from "../services/adminService";
 import {
-  buildCsv, buildZipResponse, fetchExportSamples, saveBlob, saveZipResponse,
+  buildCsv, buildZipResponse, fetchExportSamples, probeExport, saveBlob, saveZipResponse,
   type ExportScope, type ZipReport,
 } from "../services/datasetExport";
 import type { DbChallenge, DbMethod } from "../services/mappers";
@@ -91,6 +91,9 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
   const [bulk, setBulk] = useState<{ count: number } | null>(null); // set while the confirm bar is open
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkMessage, setBulkMessage] = useState("");
+  const [confirmId, setConfirmId] = useState<string | null>(null); // card whose inline delete confirmation is open
+  const [cardBusy, setCardBusy] = useState<string | null>(null);
+  const [cardMessage, setCardMessage] = useState("");
 
   const loadStats = useCallback(() => {
     getAdminStatistics().then((s) => { setStats(s); setStatsError(""); }).catch((e) => setStatsError(errText(e, "تعذّر تحميل الإحصاءات.")));
@@ -132,11 +135,15 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
       const rows = await fetchExportSamples(exportFilters, fetchPage, exportScope);
       if (rows.length === 0) { setExportMessage("لا توجد عينات مطابقة للتصفية."); return; }
       const report: ZipReport = { added: 0, failed: [] };
-      const response = buildZipResponse(rows, { signUrls: getSignedUrls, fetchImage: (url) => fetch(url) }, { includeOriginals, report });
+      const deps = { signUrls: getSignedUrls, fetchImage: (url: string) => fetch(url), download: downloadSampleImage };
+      // Make sure images can really be fetched BEFORE creating a file, so we never save an empty ZIP.
+      const problem = await probeExport(rows, deps);
+      if (problem) { setExportMessage(`تعذّر تنزيل الصور من التخزين، لذلك لم يُنشأ ملف ZIP. السبب: ${problem}`); return; }
+      const response = buildZipResponse(rows, deps, { includeOriginals, report });
       await saveZipResponse(response, "number-adventure-dataset.zip", rows.length * (includeOriginals ? 2 : 1));
       setExportMessage(report.failed.length === 0
         ? `تم تصدير ${nf.format(report.added)} صورة داخل مجلدي pictures و handwritten.`
-        : `تم تصدير ${nf.format(report.added)} صورة، وتعذّر تنزيل ${nf.format(report.failed.length)} (مذكورة في الملف _missing.txt داخل الـ ZIP). أعد التصدير لتجربتها مجدداً.`);
+        : `تم تصدير ${nf.format(report.added)} صورة، وتعذّر ${nf.format(report.failed.length)} (السبب: ${report.firstError}). التفاصيل في _missing.txt داخل الـ ZIP.`);
     } catch (e) {
       if ((e as Error).name === "AbortError") return; // user cancelled the save dialog
       setExportMessage((e as Error).message === "LARGE_EXPORT_NEEDS_CHROMIUM"
@@ -169,6 +176,22 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
     finally { setBulkBusy(false); }
   };
   const onDeleted = () => { setSelected(null); loadList(); loadStats(); };
+
+  const quickReview = async (sample: AdminSample, status: ReviewStatus) => {
+    setCardBusy(sample.id); setCardMessage("");
+    try {
+      const updated = await updateSampleReview(sample.id, status, sample.note ?? "");
+      setData((d) => d && { ...d, items: d.items.map((x) => (x.id === updated.id ? updated : x)) });
+      loadStats();
+    } catch (e) { setCardMessage(errText(e, "تعذّر حفظ المراجعة.")); }
+    finally { setCardBusy(null); }
+  };
+  const quickDelete = async (sample: AdminSample) => {
+    setCardBusy(sample.id); setCardMessage("");
+    try { await deleteSamples([sample.id], "حذف من معرض المشرف"); setConfirmId(null); loadList(); loadStats(); setCardMessage("تم حذف العينة والصور المرتبطة بها."); }
+    catch (e) { setCardMessage(errText(e, "تعذّر حذف العينة.")); }
+    finally { setCardBusy(null); }
+  };
 
   const maxDigit = Math.max(1, ...(stats?.byDigit ?? [1]));
   const challengeEntries = stats ? (Object.entries(stats.byChallenge) as [DbChallenge, number][]) : [];
@@ -238,12 +261,27 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
           {loading && !data && <p className="admin-empty">جارٍ التحميل…</p>}
           {data && data.items.length === 0 && !loading && <p className="admin-empty">لا توجد عينات مطابقة.</p>}
 
+          {cardMessage && <p className="export-note" role="status">{cardMessage}</p>}
           <div className={`sample-grid ${loading ? "is-loading" : ""}`}>
             {data?.items.map((sample) => (
               <article key={sample.id}>
-                {thumbs.get(sample.croppedPath) ? <img src={thumbs.get(sample.croppedPath)} alt={`عينة الرقم ${sample.digit}`} /> : <div className="thumb-placeholder" />}
+                <button type="button" className="thumb-button" onClick={() => setSelected(sample)} aria-label="تكبير الصورة">
+                  {thumbs.get(sample.croppedPath) ? <img src={thumbs.get(sample.croppedPath)} alt={`عينة الرقم ${sample.digit}`} /> : <div className="thumb-placeholder" />}
+                </button>
                 <div><b>الرقم {sample.digit}</b><span className={`status ${statusClass(sample.status)}`}>{statusLabels[sample.status]}</span></div>
                 <small>{sample.method === "paper" ? "صورة ورقية" : "رسم رقمي"} · {challengeLabels[sample.challenge]}</small>
+                {confirmId === sample.id ? (
+                  <div className="card-confirm" role="alert">
+                    <span>حذف هذه الصورة نهائياً؟</span>
+                    <div><button className="danger-fill" disabled={cardBusy === sample.id} onClick={() => quickDelete(sample)}>{cardBusy === sample.id ? "…" : "نعم، احذف"}</button><button disabled={cardBusy === sample.id} onClick={() => setConfirmId(null)}>إلغاء</button></div>
+                  </div>
+                ) : (
+                  <div className="card-actions">
+                    <button type="button" className="ok" title="قبول" disabled={cardBusy === sample.id || sample.status === "approved"} onClick={() => quickReview(sample, "approved")}>✓ قبول</button>
+                    <button type="button" className="no" title="رفض" disabled={cardBusy === sample.id || sample.status === "rejected"} onClick={() => quickReview(sample, "rejected")}>✕ رفض</button>
+                    <button type="button" className="del" title="حذف" disabled={cardBusy === sample.id} onClick={() => { setCardMessage(""); setConfirmId(sample.id); }}>🗑 حذف</button>
+                  </div>
+                )}
                 <button onClick={() => setSelected(sample)}>مراجعة العينة</button>
               </article>
             ))}
@@ -271,7 +309,8 @@ function ReviewDialog({ sample, onClose, onReviewed, onDeleted }: { sample: Admi
   const [error, setError] = useState("");
   const [urls, setUrls] = useState<{ cropped?: string | null; original?: string | null }>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState("حذف من لوحة المشرف");
+  const [zoom, setZoom] = useState<string | null>(null);
 
   useEffect(() => { setNote(sample.note ?? ""); }, [sample.id, sample.note]);
   useEffect(() => {
@@ -282,10 +321,10 @@ function ReviewDialog({ sample, onClose, onReviewed, onDeleted }: { sample: Admi
     return () => { cancelled = true; };
   }, [sample]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { if (zoom) setZoom(null); else onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, zoom]);
 
   const review = async (status: ReviewStatus) => {
     setBusy(true); setError("");
@@ -304,8 +343,8 @@ function ReviewDialog({ sample, onClose, onReviewed, onDeleted }: { sample: Admi
       <div className="review-dialog" dir="rtl" onClick={(e) => e.stopPropagation()}>
         <header><h2>مراجعة العينة · الرقم {sample.digit}</h2><button className="close-login" onClick={onClose} aria-label="إغلاق">×</button></header>
         <div className="review-images">
-          <figure>{urls.cropped ? <img src={urls.cropped} alt="القصاصة" /> : <div className="thumb-placeholder" />}<figcaption>القصاصة</figcaption></figure>
-          {sample.originalPath && <figure>{urls.original ? <img src={urls.original} alt="الصورة الأصلية" /> : <div className="thumb-placeholder" />}<figcaption>الصورة الأصلية</figcaption></figure>}
+          <figure>{urls.cropped ? <img className="zoomable" src={urls.cropped} alt="القصاصة" onClick={() => setZoom(urls.cropped!)} /> : <div className="thumb-placeholder" />}<figcaption>القصاصة {urls.cropped && <a href={urls.cropped} target="_blank" rel="noreferrer">فتح ↗</a>}</figcaption></figure>
+          {sample.originalPath && <figure>{urls.original ? <img className="zoomable" src={urls.original} alt="الصورة الأصلية" onClick={() => setZoom(urls.original!)} /> : <div className="thumb-placeholder" />}<figcaption>الصورة الأصلية {urls.original && <a href={urls.original} target="_blank" rel="noreferrer">فتح ↗</a>}</figcaption></figure>}
         </div>
         <dl className="review-meta">
           <div><dt>الطريقة</dt><dd>{sample.method === "paper" ? "صورة ورقية" : "رسم رقمي"}</dd></div>
@@ -329,6 +368,7 @@ function ReviewDialog({ sample, onClose, onReviewed, onDeleted }: { sample: Admi
             </>}
         </div>
       </div>
+      {zoom && <div className="lightbox" onClick={(e) => { e.stopPropagation(); setZoom(null); }}><img src={zoom} alt="صورة مكبّرة" /><button className="close-login" aria-label="إغلاق">×</button></div>}
     </div>
   );
 }
