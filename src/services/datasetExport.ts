@@ -162,6 +162,28 @@ export async function saveZipResponse(response: Response, fileName: string, samp
   saveBlob(await response.blob(), fileName);
 }
 
+/** Must be called FIRST in the click handler: browsers only allow the save dialog right after a user click,
+ *  so it has to open before any network work (loading rows, checking images). */
+export interface ZipTarget { writable: WritableStream | null }
+
+export async function openZipTarget(fileName: string): Promise<ZipTarget> {
+  const picker = (window as unknown as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
+  if (!picker) return { writable: null }; // browsers without it fall back to an in-memory download
+  const handle = await picker({ suggestedName: fileName, types: [{ description: "ZIP", accept: { "application/zip": [".zip"] } }] });
+  return { writable: await handle.createWritable() };
+}
+
+/** Throws the chosen file away (nothing is written) when the export cannot proceed. */
+export async function cancelZipTarget(target: ZipTarget): Promise<void> {
+  try { await (target.writable as (WritableStream & { abort?: () => Promise<void> }) | null)?.abort?.(); } catch { /* ignore */ }
+}
+
+export async function writeZip(target: ZipTarget, response: Response, fileName: string, sampleCount: number): Promise<void> {
+  if (target.writable && response.body) { await response.body.pipeTo(target.writable); return; }
+  if (sampleCount > IN_MEMORY_ZIP_LIMIT) throw new Error("LARGE_EXPORT_NEEDS_CHROMIUM");
+  saveBlob(await response.blob(), fileName);
+}
+
 export function saveBlob(blob: Blob, fileName: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

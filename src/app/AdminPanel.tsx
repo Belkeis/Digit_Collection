@@ -10,8 +10,8 @@ import {
   type AdminSample, type AdminStatistics, type SampleFilters,
 } from "../services/adminService";
 import {
-  buildCsv, buildZipResponse, fetchExportSamples, probeExport, saveBlob, saveZipResponse,
-  type ExportScope, type ZipReport,
+  buildCsv, buildZipResponse, cancelZipTarget, fetchExportSamples, openZipTarget, probeExport, saveBlob, writeZip,
+  type ExportScope, type ZipReport, type ZipTarget,
 } from "../services/datasetExport";
 import type { DbChallenge, DbMethod } from "../services/mappers";
 import { isSupabaseConfigured } from "../lib/supabase";
@@ -131,20 +131,26 @@ function Dashboard({ email, onLogout }: { email: string; onLogout: () => void })
 
   const exportZip = async () => {
     setExporting("zip"); setExportMessage("");
+    const fileName = "number-adventure-dataset.zip";
+    let target: ZipTarget | null = null;
     try {
+      // The save dialog has to open straight after the click, BEFORE any loading.
+      target = await openZipTarget(fileName);
       const rows = await fetchExportSamples(exportFilters, fetchPage, exportScope);
-      if (rows.length === 0) { setExportMessage("لا توجد عينات مطابقة للتصفية."); return; }
+      if (rows.length === 0) { await cancelZipTarget(target); target = null; setExportMessage("لا توجد عينات مطابقة للتصفية."); return; }
       const report: ZipReport = { added: 0, failed: [] };
       const deps = { signUrls: getSignedUrls, fetchImage: (url: string) => fetch(url), download: downloadSampleImage };
       // Make sure images can really be fetched BEFORE creating a file, so we never save an empty ZIP.
       const problem = await probeExport(rows, deps);
-      if (problem) { setExportMessage(`تعذّر تنزيل الصور من التخزين، لذلك لم يُنشأ ملف ZIP. السبب: ${problem}`); return; }
+      if (problem) { await cancelZipTarget(target); target = null; setExportMessage(`تعذّر تنزيل الصور من التخزين، لذلك لم يُكتب ملف ZIP. السبب: ${problem}`); return; }
       const response = buildZipResponse(rows, deps, { includeOriginals, report });
-      await saveZipResponse(response, "number-adventure-dataset.zip", rows.length * (includeOriginals ? 2 : 1));
+      const t = target; target = null;
+      await writeZip(t, response, fileName, rows.length * (includeOriginals ? 2 : 1));
       setExportMessage(report.failed.length === 0
         ? `تم تصدير ${nf.format(report.added)} صورة داخل مجلدي pictures و handwritten.`
         : `تم تصدير ${nf.format(report.added)} صورة، وتعذّر ${nf.format(report.failed.length)} (السبب: ${report.firstError}). التفاصيل في _missing.txt داخل الـ ZIP.`);
     } catch (e) {
+      if (target) await cancelZipTarget(target);
       if ((e as Error).name === "AbortError") return; // user cancelled the save dialog
       setExportMessage((e as Error).message === "LARGE_EXPORT_NEEDS_CHROMIUM"
         ? "المجموعة كبيرة؛ استخدم متصفح Chrome أو Edge لتصدير ZIP مباشرة إلى القرص."
